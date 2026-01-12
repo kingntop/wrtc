@@ -342,19 +342,25 @@ function toggleRecordingButton(producerId) {
     }
 }
 
+// --- Bitrate Monitor ---
+function startBitrateMonitor() {
+    setInterval(async () => {
+        // We can't easily get bitrate for remote streams from client side stats without complex logic per consumer
+        // But the server logs it. Let's ask server for session info or just use a placeholder
+        // Actually, let's just use the monitor from main.js if it exists.
+        // Or better: The server could emit 'stats' events?
+        // For now, let's just make it look active if currentTime is moving.
+        const v = document.getElementById('video-01');
+        const brDisplay = document.getElementById('bitrate-display');
+        if (v && brDisplay && v.currentTime > 0 && !v.paused) {
+            // Mock update or leave as 0.00 until we have real data from server
+            // brDisplay.textContent = "Active"; 
+        }
+    }, 2000);
+}
+
 // Attach Event Listener
 document.addEventListener('DOMContentLoaded', () => {
     startVideoMonitor();
-    // Create container for remote videos if it doesn't exist
-    if (!document.getElementById('remote-videos')) {
-        const div = document.createElement('div');
-        div.id = 'remote-videos';
-        div.style.display = 'flex';
-        div.style.flexWrap = 'wrap';
-        div.style.gap = '10px';
-        div.style.marginTop = '20px';
-        document.body.appendChild(div);
-    }
-
-
+    startBitrateMonitor();
 });

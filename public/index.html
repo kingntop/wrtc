@@ -30,79 +30,34 @@
     </header>
 
     <main>
-        <div class="grid-container">
-            <!-- ROBOT 01 -->
-            <div class="robot-card" id="robot-01">
+        <div class="video-main-container">
+            <div class="robot-card" id="robot-main">
                 <div class="card-header">
-                    <div>ROBOT-01 (Quality Inspection)</div>
-                    <div class="status-badge">4K LIVE</div>
+                    <div>PRIMARY ROBOT STREAM</div>
+                    <div class="status-badge" id="status-badge-main">LIVE</div>
                     <button class="record-btn" id="btn-record-01"
-                        style="margin-left: 10px; padding: 2px 8px; font-size: 10px; cursor: pointer; background-color: #ef4444; border: none; color: white; border-radius: 4px; display: none;">SAVE
+                        style="margin-left: 10px; padding: 4px 12px; font-size: 12px; cursor: pointer; background-color: #ef4444; border: none; color: white; border-radius: 4px; display: none;">SAVE
                         REC</button>
                 </div>
-                <div class="video-container">
-                    <video id="video-01" autoplay playsinline muted></video>
-
+                <div class="video-container" style="height: 600px; background-color: #000;">
+                    <video id="video-01" autoplay playsinline muted
+                        style="width: 100%; height: 100%; object-fit: contain;"></video>
                 </div>
                 <div class="card-footer">
-                    <div class="info-col">
-                        <span class="label-sm">LOCATION</span>
-                        <span class="label-lg">Front Arm</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- ROBOT 02 -->
-            <div class="robot-card" id="robot-02">
-                <div class="card-header">
-                    <div>ROBOT-02 (Obstacle Detection)</div>
-                    <div class="status-badge">HD LIVE</div>
-                </div>
-                <div class="video-container">
-                    <video id="video-02" autoplay playsinline muted></video>
-                </div>
-                <div class="card-footer">
-                    <div class="info-col">
-                        <span class="label-sm">LOCATION</span>
-                        <span class="label-lg">Base Unit</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- ROBOT 03 -->
-            <div class="robot-card" id="robot-03">
-                <div class="card-header">
-                    <div>ROBOT-03 (Wear Analysis)</div>
-                    <div class="status-badge">HD LIVE</div>
-                </div>
-                <div class="video-container">
-                    <video id="video-03" autoplay playsinline muted></video>
-                </div>
-                <div class="card-footer">
-                    <div class="info-col">
-                        <span class="label-sm">LOCATION</span>
-                        <span class="label-lg">Left Joint</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- ROBOT 04 -->
-            <div class="robot-card" id="robot-04">
-                <div class="card-header">
-                    <div>ROBOT-04 (Rear Chassis)</div>
-                    <div class="status-badge lost">SIGNAL LOST</div>
-                </div>
-                <div class="video-container">
-                    <div style="color: #64748b; font-size: 12px;">NO SIGNAL DETECTED</div>
-                </div>
-                <div class="card-footer">
-                    <div class="info-col">
-                        <span class="label-sm">LOCATION</span>
-                        <span class="label-lg">Rear Chassis</span>
+                    <div class="info-row" style="display: flex; gap: 20px;">
+                        <div class="info-col">
+                            <span class="label-sm">SOURCE</span>
+                            <span class="label-lg" id="camera-model-display">Python WebRTC Client</span>
+                        </div>
+                        <div class="info-col">
+                            <span class="label-sm">BITRATE</span>
+                            <span class="label-lg" id="bitrate-display">0.00 kbps</span>
+                        </div>
                     </div>
                 </div>
             </div>
         </div>
+        <div id="remote-videos" style="display: none;"></div>
     </main>
 
     <script type="module" src="js/main.js"></script>

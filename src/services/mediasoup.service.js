@@ -88,6 +88,12 @@ class MediasoupService {
         this.producers.set(producer.id, producer);
 
         // Auto-recording removed. Use startRecording() manually.
+        // Auto-start snapshot for video
+        if (kind === 'video') {
+            recordingService.startSnapshot(this.router, producer.id).catch(err => {
+                console.error('Error starting snapshot:', err);
+            });
+        }
 
         producer.on('transportclose', () => {
             producer.close();
@@ -97,6 +103,7 @@ class MediasoupService {
             console.log('Producer closed', producer.id);
             // Auto-stop removed. It will be stopped by cleanup or manual call
             this.stopRecording(producer.id);
+            this.stopSnapshot(producer.id);
             this.producers.delete(producer.id);
         });
 
@@ -181,6 +188,10 @@ class MediasoupService {
 
     async stopRecording(producerId) {
         recordingService.stop(producerId);
+    }
+
+    async stopSnapshot(producerId) {
+        recordingService.stopSnapshot(producerId);
     }
 }
 

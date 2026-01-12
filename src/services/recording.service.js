@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
+const ffmpeg = require('fluent-ffmpeg');
 
 // Utility to find a free port (simplified for demo, better to use portfinder)
 const getRandomPort = () => Math.floor(Math.random() * (29999 - 20000) + 20000);
@@ -9,7 +9,8 @@ const getRandomPort = () => Math.floor(Math.random() * (29999 - 20000) + 20000);
 class RecordingService extends EventEmitter {
     constructor() {
         super();
-        this.processes = new Map(); // producerId -> { process, transport, localPort, remotePort }
+        this.processes = new Map(); // producerId -> { command, transport, ... }
+        this.snapshotProcesses = new Map(); // producerId -> { command, transport, ... }
     }
 
     async start(router, producerId, rtpParameters) {
@@ -23,16 +24,13 @@ class RecordingService extends EventEmitter {
         // 1. Create a PlainTransport for consuming
         const transport = await router.createPlainTransport({
             listenIp: '127.0.0.1',
-            rtcpMux: false, // FFmpeg usually prefers separate ports or specific config for mux, keeping it simple: separate might be easier or false means rtp/rtcp on different ports?
-            // Actually, for FFmpeg SDP input, typically muxing is fine if SDP says so.
-            // Let's use false to be safe and explicit, or true if we trust the SDP generation.
-            // Mediasoup PlainTransport defaults: rtcpMux: true if not specified? No, defaults to false mostly.
-            comedia: false // We will connect it explicitly
+            rtcpMux: false,
+            comedia: false
         });
 
         // 2. Pick a local port for FFmpeg to receive on
         const remoteRtpPort = getRandomPort();
-        const remoteRtcpPort = remoteRtpPort + 1; // Assuming RTCP is next port if not muxed
+        const remoteRtcpPort = remoteRtpPort + 1;
 
         // 3. Connect the transport
         await transport.connect({
@@ -44,7 +42,7 @@ class RecordingService extends EventEmitter {
         // 4. Consume the producer
         const consumer = await transport.consume({
             producerId,
-            rtpCapabilities: router.rtpCapabilities, // Consume with router's full caps
+            rtpCapabilities: router.rtpCapabilities,
             paused: false
         });
 
@@ -56,62 +54,153 @@ class RecordingService extends EventEmitter {
             kind: consumer.kind
         });
 
-        // 6. Spawn FFmpeg
+        // 6. Spawn FFmpeg using fluent-ffmpeg
         const timestamp = Date.now();
         const filename = `recording_${producerId}_${timestamp}.mp4`;
         const filepath = path.join(__dirname, '../../storage', filename);
 
-        // FFmpeg args
-        // -protocol_whitelist file,udp,rtp,crypto: allow these protocols
-        // -i -: read SDP from stdin
-        // -c:v libx264: encode to H.264
-        // -preset ultrafast: fast encoding
-        // -y: overwrite
-        const args = [
-            '-protocol_whitelist', 'file,udp,rtp,crypto',
-            '-i', '-',
-            '-c:v', 'libx264',
-            '-preset', 'ultrafast',
-            '-y',
-            filepath
-        ];
+        // Convert SDP string to stream for fluent-ffmpeg input if needed, 
+        // but fluent-ffmpeg handles streams well. 
+        // Alternatively, write SDP to file for reliability (like snapshot).
+        // Let's use input stream from string.
+        const { Readable } = require('stream');
+        const sdpStream = Readable.from([sdp]);
 
-        console.log(`Spawning FFmpeg: ffmpeg ${args.join(' ')}`);
+        const command = ffmpeg(sdpStream)
+            .inputOptions([
+                '-protocol_whitelist', 'file,udp,rtp,crypto'
+            ])
+            .outputOptions([
+                '-c:v', 'libx264',
+                '-preset', 'ultrafast',
+                '-y'
+            ])
+            .output(filepath)
+            .on('start', (cmdLine) => {
+                console.log('Spawned FFmpeg recording: ' + cmdLine);
+            })
+            .on('error', (err) => {
+                console.error('FFmpeg recording error:', err);
+                this.cleanup(producerId);
+            })
+            .on('end', () => {
+                console.log('FFmpeg recording finished');
+                this.cleanup(producerId);
+            });
 
-        const ffmpeg = spawn('ffmpeg', args);
-
-        if (ffmpeg.stdin) {
-            ffmpeg.stdin.write(sdp);
-            ffmpeg.stdin.end();
-        }
-
-        ffmpeg.stderr.on('data', (data) => {
-            // console.log(`FFmpeg stderr: ${data}`); // Verbose
-        });
-
-        ffmpeg.on('close', (code) => {
-            console.log(`FFmpeg exited with code ${code}`);
-            this.cleanup(producerId);
-        });
-
-        ffmpeg.on('error', (err) => {
-            console.error('Failed to spawn FFmpeg:', err);
-            this.cleanup(producerId);
-        });
+        command.run();
 
         this.processes.set(producerId, {
-            process: ffmpeg,
+            command,
             transport,
             consumer
         });
+    }
+
+    async startSnapshot(router, producerId) {
+        if (this.snapshotProcesses.has(producerId)) return;
+
+        console.log(`[SNAPSHOT] Starting snapshots for producer ${producerId}`);
+
+        try {
+            // 1. Create PlainTransport
+            const transport = await router.createPlainTransport({
+                listenIp: '127.0.0.1',
+                rtcpMux: false,
+                comedia: false
+            });
+            console.log(`[SNAPSHOT] Transport created: ${transport.id}`);
+
+            // 2. Ports
+            const remoteRtpPort = getRandomPort();
+            const remoteRtcpPort = remoteRtpPort + 1;
+
+            // 3. Connect
+            await transport.connect({
+                ip: '127.0.0.1',
+                port: remoteRtpPort,
+                rtcpPort: remoteRtcpPort
+            });
+            console.log(`[SNAPSHOT] Transport connected to ${remoteRtpPort}`);
+
+            // 4. Consume
+            const consumer = await transport.consume({
+                producerId,
+                rtpCapabilities: router.rtpCapabilities,
+                paused: false
+            });
+            console.log(`[SNAPSHOT] Consumer created: ${consumer.id}`);
+
+            // 5. SDP
+            const sdp = this.createSdpText({
+                ip: '127.0.0.1',
+                port: remoteRtpPort,
+                rtpParameters: consumer.rtpParameters,
+                kind: consumer.kind
+            });
+
+            // 6. Spawn FFmpeg for Snapshots
+            const storageDir = path.join(__dirname, '../../storage');
+            if (!fs.existsSync(storageDir)) {
+                fs.mkdirSync(storageDir, { recursive: true });
+            }
+
+            const filePattern = path.join(storageDir, 'snapshot_%Y%m%d_%H%M%S.jpg').replace(/\\/g, '/');
+            const sdpPath = path.join(storageDir, `sdp_${producerId}.sdp`).replace(/\\/g, '/');
+            fs.writeFileSync(sdpPath, sdp);
+            console.log(`[SNAPSHOT] SDP written to ${sdpPath}`);
+
+            const command = ffmpeg(sdpPath)
+                .inputOptions([
+                    '-protocol_whitelist', 'file,udp,rtp,crypto'
+                ])
+                .outputOptions([
+                    '-vf', 'fps=1/10', // 1 frame every 10 seconds
+                    '-strftime', '1',
+                    '-f', 'image2',
+                    '-y'
+                ])
+                .output(filePattern)
+                .on('start', (cmdLine) => {
+                    console.log('[SNAPSHOT] Spawned FFmpeg: ' + cmdLine);
+                })
+                .on('error', (err) => {
+                    console.error('[SNAPSHOT] FFmpeg error:', err);
+                    this.cleanupSnapshot(producerId);
+                })
+                .on('end', () => {
+                    console.log('[SNAPSHOT] FFmpeg finished');
+                    this.cleanupSnapshot(producerId);
+                });
+
+            command.run();
+
+            this.snapshotProcesses.set(producerId, {
+                command,
+                transport,
+                consumer,
+                sdpPath
+            });
+        } catch (err) {
+            console.error('[SNAPSHOT] Failed to start snapshots:', err);
+        }
     }
 
     stop(producerId) {
         const record = this.processes.get(producerId);
         if (record) {
             console.log(`Stopping recording for ${producerId}`);
-            record.process.kill('SIGINT'); // Try graceful stop
+            if (record.command) record.command.kill('SIGINT');
             this.cleanup(producerId);
+        }
+    }
+
+    stopSnapshot(producerId) {
+        const record = this.snapshotProcesses.get(producerId);
+        if (record) {
+            console.log(`Stopping snapshots for ${producerId}`);
+            if (record.command) record.command.kill('SIGINT');
+            this.cleanupSnapshot(producerId);
         }
     }
 
@@ -121,6 +210,16 @@ class RecordingService extends EventEmitter {
             try { record.consumer.close(); } catch (e) { }
             try { record.transport.close(); } catch (e) { }
             this.processes.delete(producerId);
+        }
+    }
+
+    cleanupSnapshot(producerId) {
+        const record = this.snapshotProcesses.get(producerId);
+        if (record) {
+            try { record.consumer.close(); } catch (e) { }
+            try { record.transport.close(); } catch (e) { }
+            try { if (record.sdpPath && fs.existsSync(record.sdpPath)) fs.unlinkSync(record.sdpPath); } catch (e) { }
+            this.snapshotProcesses.delete(producerId);
         }
     }
 

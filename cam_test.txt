@@ -1,0 +1,6 @@
+Camera 0: Opened successfully. Read: True
+  Resolution: 640x480
+Camera 1: Could not open.
+Camera 2: Could not open.
+Camera 3: Could not open.
+Camera 4: Could not open.

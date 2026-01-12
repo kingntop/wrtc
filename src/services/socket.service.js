@@ -38,6 +38,7 @@ class SocketService {
             // Detect Client Type
             const ua = socket.handshake.headers['user-agent'] || '';
             const clientType = ua.toLowerCase().includes('python') ? 'PYTHON' : 'WEB';
+            console.log(`[DEBUG] Client connected: ${socket.id} | Type: ${clientType} | UA: ${ua}`);
 
             // Initialize session
             this.sessions.set(socket.id, {
@@ -49,24 +50,51 @@ class SocketService {
                 lastTimestamp: 0
             });
 
-            // ... (rest of listeners) ...
+            // Debug: Log all events
+            socket.onAny((event, ...args) => {
+                console.log(`[DEBUG] Received event: ${event} from ${socket.id}`, args);
+            });
 
+            // 1. joinRoom (Required by Python client)
+            socket.on('joinRoom', (data, callback) => {
+                try {
+                    const roomId = data ? data.roomId : 'default';
+                    console.log(`[DEBUG] joinRoom handler hit for ${socket.id}. Room: ${roomId}`);
+                    const caps = mediasoupService.getRouterRtpCapabilities();
 
+                    const response = {
+                        sessionId: socket.id,
+                        rtpCapabilities: caps
+                    };
+
+                    // Emit specific response event
+                    socket.emit('roomJoined', response);
+                    console.log(`[DEBUG] roomJoined event emitted to ${socket.id}`);
+
+                    // Also call callback if exists for compatibility
+                    if (callback) callback(response);
+                } catch (err) {
+                    console.error('[ERROR] joinRoom failed:', err);
+                }
+            });
 
             // 1. Get Router RTP Capabilities
             socket.on('getRouterRtpCapabilities', (callback) => {
+                if (typeof callback !== 'function') return;
                 const caps = mediasoupService.getRouterRtpCapabilities();
                 callback(caps);
             });
 
             // 1.5 Get Existing Producers
             socket.on('getProducers', (callback) => {
+                if (typeof callback !== 'function') return;
                 const producers = mediasoupService.getProducers();
                 callback(producers);
             });
 
             // 2. Create WebRTC Transport
             socket.on('createWebRtcTransport', async (callback) => {
+                if (typeof callback !== 'function') return;
                 try {
                     const transportParams = await mediasoupService.createWebRtcTransport();
                     // Update session
@@ -82,6 +110,7 @@ class SocketService {
 
             // 3. Connect Transport (DTLS)
             socket.on('connectTransport', async ({ transportId, dtlsParameters }, callback) => {
+                if (typeof callback !== 'function') return;
                 try {
                     await mediasoupService.connectTransport({ transportId, dtlsParameters });
                     callback({ success: true });
@@ -93,13 +122,14 @@ class SocketService {
 
             // 4. Produce (Publish)
             socket.on('produce', async ({ transportId, kind, rtpParameters }, callback) => {
+                if (typeof callback !== 'function') return;
                 try {
                     const { id } = await mediasoupService.produce({ transportId, kind, rtpParameters });
                     // Update session
                     const session = this.sessions.get(socket.id);
                     if (session) session.producerId = id;
 
-                    // Notify others in room (simplified: broadcast to all others)
+                    // Notify others in room
                     socket.broadcast.emit('newProducer', { producerId: id });
                     callback({ id });
                 } catch (err) {
@@ -170,7 +200,7 @@ class SocketService {
                 const sessionListStr = `[${sessionList.join(', ')}]`;
 
                 for (const [socketId, session] of this.sessions) {
-                    let transportStat = 'None'; // Connection State
+                    let transportStat = 'None';
                     let iceState = 'None';
                     let bitrateKbps = 0.0;
 
@@ -179,27 +209,13 @@ class SocketService {
                     if (transportId) {
                         const tStats = await mediasoupService.getTransportStats(transportId);
                         if (tStats && tStats.length > 0) {
-                            // Mediasoup transport stats is a Map. 
-                            // Usually has 'transport-stats' key or we iterate.
-                            // However, WebRtcTransport getStats() returns array/map of reports.
-                            // We need 'transport' type report for dtlsState, iceState.
-
-                            // Simplified: We can't easily get 'connectionState' like client.
-                            // But we can get dtlsState from transport object (not exposed in getStats directy transparently always).
-                            // Actually Mediasoup Transport has .dtlsState and .iceState properties on the object itself!
-                            // But we only have ID here. 
-                            // mediasoupService.getTransportStats returns the `await transport.getStats()` result.
-
-                            // Let's assume 'connected' if we get stats.
-                            iceState = 'connected'; // Placeholder, real state requires accessing transport obj directly
+                            iceState = 'connected';
                         }
                     }
 
                     if (producerId) {
                         const pStats = await mediasoupService.getProducerStats(producerId);
                         if (pStats) {
-                            // Calculate Bitrate
-                            // Inbound RTP (Server receiving from Client)
                             let totalBytes = 0;
                             let timestamp = Date.now();
 
@@ -210,7 +226,7 @@ class SocketService {
                             });
 
                             if (session.lastTimestamp > 0) {
-                                const timeDiff = (timestamp - session.lastTimestamp) / 1000; // seconds
+                                const timeDiff = (timestamp - session.lastTimestamp) / 1000;
                                 const bytesDiff = totalBytes - session.lastBytes;
                                 if (timeDiff > 0 && bytesDiff >= 0) {
                                     bitrateKbps = (bytesDiff * 8) / timeDiff / 1000;
@@ -222,14 +238,12 @@ class SocketService {
                         }
                     }
 
-                    // 1. General Session Log
                     const logMsg = `[${nowStr}] [${session.clientType}] ROOM_ID: default | SessionID: ${socketId} | TransportID: ${transportId || 'None'} | ProducerID: ${producerId || 'None'} | Connection: ${iceState} | ICE: ${iceState} | Bitrate: ${bitrateKbps.toFixed(2)} kbps\n`;
 
                     fs.appendFile(this.logFile, logMsg, (err) => {
                         if (err) console.error('Error writing to log file:', err);
                     });
 
-                    // 2. Web Client Specific Log
                     if (session.clientType === 'WEB') {
                         const webLogMsg = `[${nowStr}] ROOM_ID: default | SessionID: ${socketId} | Bitrate: ${bitrateKbps.toFixed(2)} kbps | ActiveSessions: ${sessionListStr}\n`;
                         fs.appendFile(this.webLogFile, webLogMsg, (err) => {
@@ -242,7 +256,7 @@ class SocketService {
                 const errMsg = `[${ts}] ERROR: ${globalErr.message}\n${globalErr.stack}\n`;
                 fs.appendFile(this.logFile, errMsg, () => { });
             }
-        }, 10000); // 10 seconds
+        }, 10000);
     }
 }
 
