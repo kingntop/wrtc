@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DataHub - Robot Monitoring</title>
+    <link rel="stylesheet" href="css/style.css">
+
+    <!-- Dependencies (Served from CDN or local if preferred) -->
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="js/mediasoup-client-bundle.js"></script>
+</head>
+
+<body>
+    <header>
+        <div class="brand">
+            <div class="logo-box">DH</div>
+            <div>
+                <div style="font-weight: bold;">DataHub</div>
+                <div style="font-size: 10px; color: #64748b;">ROBOT MONITORING SYSTEM</div>
+            </div>
+        </div>
+        <nav>
+            <a href="#" class="nav-link active">Multi-View</a>
+        </nav>
+        <div>
+            <span style="color: var(--accent-blue); font-size: 12px; font-weight: bold;">LIVE CONNECTED</span>
+        </div>
+    </header>
+
+    <main>
+        <div class="grid-container">
+            <!-- ROBOT 01 -->
+            <div class="robot-card" id="robot-01">
+                <div class="card-header">
+                    <div>ROBOT-01 (Quality Inspection)</div>
+                    <div class="status-badge">4K LIVE</div>
+                    <button class="record-btn" id="btn-record-01"
+                        style="margin-left: 10px; padding: 2px 8px; font-size: 10px; cursor: pointer; background-color: #ef4444; border: none; color: white; border-radius: 4px; display: none;">SAVE
+                        REC</button>
+                </div>
+                <div class="video-container">
+                    <video id="video-01" autoplay playsinline muted></video>
+
+                </div>
+                <div class="card-footer">
+                    <div class="info-col">
+                        <span class="label-sm">LOCATION</span>
+                        <span class="label-lg">Front Arm</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ROBOT 02 -->
+            <div class="robot-card" id="robot-02">
+                <div class="card-header">
+                    <div>ROBOT-02 (Obstacle Detection)</div>
+                    <div class="status-badge">HD LIVE</div>
+                </div>
+                <div class="video-container">
+                    <video id="video-02" autoplay playsinline muted></video>
+                </div>
+                <div class="card-footer">
+                    <div class="info-col">
+                        <span class="label-sm">LOCATION</span>
+                        <span class="label-lg">Base Unit</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ROBOT 03 -->
+            <div class="robot-card" id="robot-03">
+                <div class="card-header">
+                    <div>ROBOT-03 (Wear Analysis)</div>
+                    <div class="status-badge">HD LIVE</div>
+                </div>
+                <div class="video-container">
+                    <video id="video-03" autoplay playsinline muted></video>
+                </div>
+                <div class="card-footer">
+                    <div class="info-col">
+                        <span class="label-sm">LOCATION</span>
+                        <span class="label-lg">Left Joint</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ROBOT 04 -->
+            <div class="robot-card" id="robot-04">
+                <div class="card-header">
+                    <div>ROBOT-04 (Rear Chassis)</div>
+                    <div class="status-badge lost">SIGNAL LOST</div>
+                </div>
+                <div class="video-container">
+                    <div style="color: #64748b; font-size: 12px;">NO SIGNAL DETECTED</div>
+                </div>
+                <div class="card-footer">
+                    <div class="info-col">
+                        <span class="label-sm">LOCATION</span>
+                        <span class="label-lg">Rear Chassis</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+
+</html>

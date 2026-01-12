@@ -1,0 +1,6 @@
+python-socketio[asyncio_client]>=5.0.0
+python-engineio>=4.0.0
+aiohttp
+aiortc
+opencv-python
+av
