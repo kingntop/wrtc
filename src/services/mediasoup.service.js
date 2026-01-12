@@ -159,6 +159,26 @@ class MediasoupService {
         await recordingService.start(this.router, producer.id, producer.rtpParameters);
     }
 
+    async getTransportStats(transportId) {
+        const transport = this.transports.get(transportId);
+        if (!transport) return null;
+        try {
+            return await transport.getStats();
+        } catch (error) {
+            return null;
+        }
+    }
+
+    async getProducerStats(producerId) {
+        const producer = this.producers.get(producerId);
+        if (!producer) return null;
+        try {
+            return await producer.getStats();
+        } catch (error) {
+            return null;
+        }
+    }
+
     async stopRecording(producerId) {
         recordingService.stop(producerId);
     }

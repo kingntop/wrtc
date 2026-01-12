@@ -8,6 +8,10 @@ import re
 import datetime
 import traceback
 import os
+import threading
+import queue
+import time
+import subprocess
 
 # Monkey Patch for aiohttp < 3.8 compatibility issues in some libs
 if not hasattr(aiohttp, 'ClientWSTimeout'):
@@ -73,33 +77,63 @@ pc = None
 # ---- Custom Video Source (Green Screen) ----
 
 
+class CameraThread(threading.Thread):
+    def __init__(self, src=0):
+        super().__init__(daemon=True)
+        # Use DirectShow (CAP_DSHOW) to avoid MSMF errors on Windows
+        self.cap = cv2.VideoCapture(src, cv2.CAP_DSHOW)
+        self.q = queue.Queue(maxsize=1)
+        self.running = True
+        self.start()
+
+    def run(self):
+        while self.running and self.cap.isOpened():
+            ret, frame = self.cap.read()
+            if not ret:
+                # If reading fails, just wait a bit and retry
+                time.sleep(0.1)
+                continue
+
+            # Keep only the latest frame
+            if self.q.full():
+                try:
+                    self.q.get_nowait()
+                except queue.Empty:
+                    pass
+            self.q.put(frame)
+
+    def read(self):
+        try:
+            return self.q.get_nowait()
+        except queue.Empty:
+            return None
+
+    def release(self):
+        self.running = False
+        if self.cap.isOpened():
+            self.cap.release()
+
+
 class WebcamVideoTrack(VideoStreamTrack):
     def __init__(self):
         super().__init__()
-        self.cap = cv2.VideoCapture(0)  # Open default camera
+        self.camera = CameraThread(0)
         self.frame_count = 0
-        if not self.cap.isOpened():
-            logger.error("Could not open webcam")
-            # Fallback? raise Exception?
-        else:
-            logger.info("Webcam opened successfully")
+        logger.info("Webcam Thread started")
 
     async def recv(self):
         pts, time_base = await self.next_timestamp()
 
-        success, frame = self.cap.read()
-        if not success:
-            # Return a black frame or similar if read fails
+        frame = self.camera.read()
+        if frame is None:
+            # Return a black frame if no frame is available yet or read failed
             width, height = 640, 480
             frame = VideoFrame(width=width, height=height, format="bgr24")
             for p in frame.planes:
                 p.update(bytes(p.buffer_size))
         else:
-            # OpenCV returns BGR, aiortc makes it easy to construct from ndarray
-            # av.VideoFrame.from_ndarray(frame, format="bgr24")
             try:
-                # Resize if needed to match constrained capabilities, or let it be
-                # frame = cv2.resize(frame, (640, 480))
+                # OpenCV returns BGR
                 new_frame = VideoFrame.from_ndarray(frame, format="bgr24")
                 new_frame.pts = pts
                 new_frame.time_base = time_base
@@ -116,8 +150,8 @@ class WebcamVideoTrack(VideoStreamTrack):
         return None
 
     def __del__(self):
-        if self.cap and self.cap.isOpened():
-            self.cap.release()
+        if hasattr(self, 'camera'):
+            self.camera.release()
 
 
 async def create_transport_and_produce():
@@ -278,8 +312,12 @@ async def create_transport_and_produce():
         # Mediasoup cand: { foundation, priority, ip, protocol, port, type, ... }
         # Need to handle 'component' potentially missing or being string
         component = cand.get('component', 1)
-        # 'tcp' candidates might have different format, ignoring for now assuming udp
+
         c_str = f"candidate:{cand['foundation']} {component} {cand['protocol']} {cand['priority']} {cand['ip']} {cand['port']} typ {cand['type']}"
+
+        if cand['protocol'] == 'tcp' and 'tcpType' in cand:
+            c_str += f" tcptype {cand['tcpType']}"
+
         candidates_sdp += f"a={c_str}\r\n"
 
     monitor_logger.info(f"Server Candidates SDP:\n{candidates_sdp}")
@@ -344,9 +382,34 @@ async def disconnect():
     logger.info("Socket Disconnected")
 
 
+def get_camera_name():
+    try:
+        # PowerShell command to get Camera name
+        # Using Get-PnpDevice could be cleaner but Get-CimInstance is standard
+        cmd = "Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -eq 'Camera' -or $_.PNPClass -eq 'Image' } | Select-Object -ExpandProperty Caption"
+        # We accept the first one found
+        process = subprocess.Popen(
+            ["powershell", "-Command", cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out, err = process.communicate()
+        if process.returncode == 0:
+            names = out.decode('utf-8').strip().splitlines()
+            # Filter empty lines
+            names = [n for n in names if n.strip()]
+            if names:
+                return names[0].strip()
+        return "Unknown Camera"
+    except Exception as e:
+        logger.error(f"Error getting camera name: {e}")
+        return "Error Getting Camera"
+
+
 async def monitor_stats():
     global pc, producer_id, send_transport_params
     logger.info("Starting Stats Monitor (10s interval)...")
+
+    # Get Camera Name once
+    camera_model = get_camera_name()
+    logger.info(f"Detected Camera: {camera_model}")
 
     last_bytes_sent = 0
     last_timestamp = 0
@@ -363,6 +426,7 @@ async def monitor_stats():
             conn_state = "None"
             ice_state = "None"
             bitrate_kbps = 0.0
+            datarate_kb_s = 0.0
 
             if pc is not None:
                 conn_state = pc.connectionState
@@ -388,12 +452,13 @@ async def monitor_stats():
                         if time_diff > 0:
                             bitrate_bps = (bytes_diff * 8) / time_diff
                             bitrate_kbps = bitrate_bps / 1000
+                            datarate_kb_s = (bytes_diff / 1024) / time_diff
 
                     last_bytes_sent = current_bytes_sent
                     last_timestamp = current_timestamp
 
             # Log the status
-            log_msg = f"[{timestamp}] ROOM_ID: {room_id} | SessionID: {session_id} | TransportID: {transport_id} | ProducerID: {prod_id} | Connection: {conn_state} | ICE: {ice_state} | Bitrate: {bitrate_kbps:.2f} kbps"
+            log_msg = f"[{timestamp}] ROOM_ID: {room_id} | SessionID: {session_id} | TransportID: {transport_id} | ProducerID: {prod_id} | Connection: {conn_state} | ICE: {ice_state} | Bitrate: {bitrate_kbps:.2f} kbps | DataRate: {datarate_kb_s:.2f} KB/s | Camera: {camera_model}"
             monitor_logger.info(log_msg)
             print(f"[MONITOR] {log_msg}", flush=True)
 

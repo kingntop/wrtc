@@ -19,6 +19,22 @@ function log(msg) {
 
 socket.on('connect', () => {
     log('Socket Connected: ' + socket.id);
+    if (device) {
+        log('Reconnection detected. Reloading page to reset WebRTC state...');
+        window.location.reload();
+    } else {
+        // It connects automatically, but we might want to ensure init is called if not already.
+        // Actually, previous logic didn't call initWebRTC automatically on connect?
+        // Let's check initWebRTC usage. It was called by subscribe -> initWebRTC.
+        // But if we want auto-start, we should call it here?
+        // The previous code verified in step 572 showed `subscribe` calls `initWebRTC`.
+        // And `newProducer` calls `subscribe`.
+        // So `initWebRTC` is called lazily.
+        // However, if we want to ensure we're ready, we can call it.
+        // But the plan says "Call initWebRTC() on initial connect".
+        // Let's do that.
+        initWebRTC();
+    }
 });
 
 // Listening for new producers
